@@ -394,8 +394,9 @@ def queue_defect(tool: str, capability: str, error: str, args: Optional[dict] = 
                  where: str = "tool") -> Dict[str, Any]:
     """A tool or pipeline step that FAILED, for the learner to repair (kind ``defect``): the capability that owns it,
     the error, the exact arguments (so the learner can reproduce it and turn it into a check) and context. The same
-    failure again while it waits only counts up (``count``, ``last``, the latest ``args``); once the learner marked it,
-    a recurrence is a new record - the repair did not hold. Never from a background run (no learner loops)."""
+    failure again while it waits only counts up (``count``, ``last``, the latest ``args``). Once the learner marked it
+    ``nothing`` (an intended refusal), a recurrence only counts up there (``seen_after``, status ``known``); any other
+    verdict (a repair) and a recurrence is a new record - the repair did not hold. Never from a background run (no learner loops)."""
     if in_background() or not (tool or capability):
         return {"status": "skipped", "why": "background run" if in_background() else "no tool or capability"}
     _, qd = _dirs()
@@ -408,7 +409,17 @@ def queue_defect(tool: str, capability: str, error: str, args: Optional[dict] = 
                      detail=(detail or e.get("detail") or "")[-4000:])
             _write(f, e)
             return {"status": "counted", "id": e["id"], "count": e["count"]}
+        if e and e.get("status") == "processed" and (e.get("outcome") or "") == "nothing":
+            # the learner reproduced this exact failure shape and judged it intended (a refusal of a bad request,
+            # not a broken tool): count it there instead of reopening it on every recurrence
+            e.update(seen_after=int(e.get("seen_after", 0)) + 1, last=now)
+            _write(f, e)
+            return {"status": "known", "id": e["id"], "why": "judged not a defect: " + (e.get("note") or "")[:200]}
     qid = f"{time.strftime('%Y%m%d-%H%M%S')}-defect-{sig}"
+    n = 1
+    while (qd / f"{qid}.json").exists():           # reopened in the same second: never overwrite the earlier verdict
+        n += 1
+        qid = f"{time.strftime('%Y%m%d-%H%M%S')}-{n}-defect-{sig}"
     _write(qd / f"{qid}.json", {
         "id": qid, "kind": "defect", "sig": sig, "tool": tool, "capability": capability, "where": where,
         "error": (error or "")[:4000], "args": args or {}, "detail": (detail or "")[-4000:], "count": 1,
