@@ -465,6 +465,13 @@ def run_checks(code: str, checks: List[dict], timeout: int = 60) -> dict:
         f.write_text(code)
         env = {"PATH": os.environ.get("PATH", ""), "HOME": d, "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
                _cfg.env_name("PIPELINES_DIR"): os.path.join(d, "pipelines"), _cfg.env_name("LEARNING_DIR"): os.path.join(d, "learning")}
+        # A project that serves several datasets runs a capability's checks against the dataset it is bound to by
+        # setting <P>_DATA_ROOT for the verification; the scrubbed sandbox must keep it (it holds a path, no secret).
+        if os.environ.get(_cfg.env_name("DATA_ROOT")):
+            env[_cfg.env_name("DATA_ROOT")] = os.environ[_cfg.env_name("DATA_ROOT")]
+        for name in _cfg.S.sandbox_env:                  # what the project says its checks need (e.g. a sandboxed workspace)
+            if os.environ.get(name):
+                env[name] = os.environ[name]
         try:
             r = subprocess.run([sys.executable, "-I", "-c", _RUNNER, str(f), os.pathsep.join(_sys_paths()), json.dumps(checks), _cfg.S.bootstrap],
                                capture_output=True, text=True, timeout=timeout, env=env, cwd=d)

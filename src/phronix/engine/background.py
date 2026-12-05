@@ -85,7 +85,19 @@ LEARN_ASK = (
     "8. SLOW STEPS: slow_steps() lists tools whose typical call is slow. For each, capability_get the capability that "
     "provides it, find what is serial but independent (per-file / per-item loops, independent sub-steps, waiting "
     "instead of preparing) and stage a capability_update that runs it concurrently with identical results and errors; "
-    "then slow_step_mark(tool, proposed|issue|already_parallel|inherent, capability, proposal, note) for every tool.")
+    "then slow_step_mark(tool, proposed|issue|already_parallel|inherent, capability, proposal, note) for every tool.\n"
+    "9. DEFECTS (kind defect, handled FIRST): a tool or pipeline step that failed in use - `tool`, `capability`, `error`, "
+    "the exact `args`, `detail` (traceback / context), `where` (tool | arguments | validator | onboarding | query) and "
+    "`count` (how often). Reproduce it: call the tool with `args` (a read-only data tool is safe to call). Then find the "
+    "cause and repair the capability that owns it (capability_get -> capability_update), never the data and never by "
+    "hand: wrong arguments -> accept them (a parameter alias in the tool, or capability.json `arg_aliases` "
+    "{tool: {wrong: right}}) and state the signature in the skill's Corner cases; an error raised by the tool -> fix the "
+    "code; a query the engine rejects -> make the tool rewrite it into a form that runs with the same answer, or return "
+    "a clear `error` + `fix` the agent can act on; a validator failing its own predictor -> fix whichever is wrong. "
+    "Every repair adds a check to checks.json that reproduces this failure (the args) and now passes. Not a defect (the "
+    "caller asked for something that does not exist, the data is missing) -> a lesson on the capability saying how to "
+    "ask instead. exploration_mark the id: update (capability + proposal), lesson, issue (the repair is outside any "
+    "capability: say which file and why) or nothing (+ why).")
 
 
 def ask_for(forge: str, ids: List[str], slow: bool, template: str = LEARN_ASK) -> str:

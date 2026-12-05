@@ -20,9 +20,10 @@ Cross-references: [[capability_builder]] [[lessons]] [[tools_parallel]]
 - Keep only the path that worked; no usernames, job ids or node names in what is proposed.
 
 ## Corner cases
-- `analysis.bypassed`: a capability already does this and the chat did it by hand. That is not `covered`: find why (it failed, lacked an option, was not known) and stage the fix.
-- `analysis.self_edits`: the agents' own code was patched from a chat. A tool was broken: report the issue and mark `issue`.
-- A record claimed by a run that died comes back after its claim expires; after three claims it stays until someone marks it.
+- K1. `analysis.bypassed`: a capability already does this and the chat did it by hand. That is not `covered`: find why (it failed, lacked an option, was not known) and stage the fix.
+- K2. Test maintenance, documentation and project development are NOT bypasses: editing tests, README, scripts/ or src/ (sed, heredoc Python patches, Write/Edit) is codebase work. The project's `dataset_read` classifier (registered in the project's engine bootstrap, `explore.register(kinds=...)`) matches any Bash/Read/Grep/Glob step whose text contains a dataset term (synthetic-scientific-data, timeseries/, surveys.csv, species_counts, environmental_observations, station_reference, derived_indicators, /weather_stations/, /marine-survey/), so a step that only patches a project file but names the dataset folder (e.g. a script's `--data` example) is flagged. Mark it bypassed only when the chat really read or queried dataset files by hand. For a false positive, `exploration_mark` still needs a proposal id (bypassed without one is refused, and `nothing` alone is refused while analysis.bypassed is set): use outcome='nothing,bypassed', capability = the capability the analysis named (e.g. 'dataset_catalog'), proposal = the id of the phronix_exploration proposal that documents or fixes this false positive (the latest applied one is fine), note = 'K2 false positive: <what the step really did>'. The lasting fix is narrowing the classifier regex in the project bootstrap; report it to the user, do not patch project code from a background run.
+- K3. `analysis.self_edits` has two categories: (1) tool/capability defects — when a chat patches a capability's tool.py, validator, or skill because it failed or was wrong, report the defect with capability_update (mark `issue`); (2) normal project development — when building new features in the project's own codebase (web UI, CLI, libraries, infrastructure), these are expected work, not defects (mark `covered` if capabilities were used, `nothing` otherwise).
+- K4. A record claimed by a run that died comes back after its claim expires; after three claims it stays until someone marks it.
 
 ## Parallel plan
 

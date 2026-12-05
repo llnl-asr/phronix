@@ -384,6 +384,39 @@ def queue_turn(key: str, t: Dict[str, Any], transcript: str = "") -> str:
     return qid
 
 
+def _defect_sig(tool: str, error: str) -> str:
+    """One defect per tool and error SHAPE: numbers, ids, quoted values and paths do not make a new one."""
+    e = re.sub(r"'[^']*'|\"[^\"]*\"|/\S+|\b[0-9a-f]{8,}\b|\d+(\.\d+)?", "_", (error or "")[:400].lower())
+    return hashlib.sha1(f"{tool}\n{' '.join(e.split())}".encode()).hexdigest()[:12]
+
+
+def queue_defect(tool: str, capability: str, error: str, args: Optional[dict] = None, detail: str = "",
+                 where: str = "tool") -> Dict[str, Any]:
+    """A tool or pipeline step that FAILED, for the learner to repair (kind ``defect``): the capability that owns it,
+    the error, the exact arguments (so the learner can reproduce it and turn it into a check) and context. The same
+    failure again while it waits only counts up (``count``, ``last``, the latest ``args``); once the learner marked it,
+    a recurrence is a new record - the repair did not hold. Never from a background run (no learner loops)."""
+    if in_background() or not (tool or capability):
+        return {"status": "skipped", "why": "background run" if in_background() else "no tool or capability"}
+    _, qd = _dirs()
+    sig = _defect_sig(tool, error)
+    now = time.time()
+    for f in sorted(qd.glob(f"*-defect-{sig}.json")):
+        e = _read(f)
+        if e and e.get("status") in ("complete", "claimed"):
+            e.update(count=int(e.get("count", 1)) + 1, last=now, args=args or e.get("args"),
+                     detail=(detail or e.get("detail") or "")[-4000:])
+            _write(f, e)
+            return {"status": "counted", "id": e["id"], "count": e["count"]}
+    qid = f"{time.strftime('%Y%m%d-%H%M%S')}-defect-{sig}"
+    _write(qd / f"{qid}.json", {
+        "id": qid, "kind": "defect", "sig": sig, "tool": tool, "capability": capability, "where": where,
+        "error": (error or "")[:4000], "args": args or {}, "detail": (detail or "")[-4000:], "count": 1,
+        "user": env("USER"), "app_dir": env("APP_DIR"), "chat": chat_key(), "steps": [],
+        "status": "complete", "how": "defect", "completed": now, "last": now, "attempts": 0})
+    return {"status": "queued", "id": qid}
+
+
 # ------------------------------------------------------------------ the queue (learner side)
 def _all() -> List[dict]:
     _, qd = _dirs()
@@ -395,7 +428,8 @@ def pending(now: Optional[float] = None) -> List[dict]:
     now = now or time.time()
     out = [e for e in _all() if e.get("attempts", 0) < MAX_ATTEMPTS and (
         e.get("status") == "complete" or (e.get("status") == "claimed" and now - e.get("claimed", 0) > CLAIM_TTL_S))]
-    return sorted(out, key=lambda e: (e.get("kind") == "turn", e.get("completed", 0)))
+    order = {"defect": 0, "exploration": 1}            # a broken tool first: every chat that calls it is hurt now
+    return sorted(out, key=lambda e: (order.get(e.get("kind"), 2), e.get("completed", 0)))
 
 
 def claim(ids: List[str], forge: str) -> List[str]:
@@ -549,6 +583,11 @@ def analyze(ep: dict) -> Dict[str, Any]:
 
 def _check_verdict(e: dict, outs: set) -> Optional[str]:
     """The verdict must answer what analyze() found: every bypass, every gap, every self-edit."""
+    if e.get("kind") == "defect":
+        if not outs & {"update", "new", "lesson", "issue", "nothing"} or outs & {"covered", "bypassed"}:
+            return (f"{e['id']}: a defect is a failure to repair - mark it update/new (the proposal that fixes it, with a "
+                    "check reproducing it), lesson (not a defect: how to ask instead), issue or nothing (+ why)")
+        return None
     a = analyze(e)
     if a["bypassed"] and "bypassed" not in outs:
         caps = sorted({b["capability"] for b in a["bypassed"]})

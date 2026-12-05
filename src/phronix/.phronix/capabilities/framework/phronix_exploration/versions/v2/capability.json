@@ -1,0 +1,38 @@
+{
+ "name": "phronix_exploration",
+ "description": "Foreground -> background learning: everything the agent does by hand (Bash, Python scripts, reads, edits) and every foreground turn is recorded and queued for the background learner, which turns it into capabilities and lessons. Load to mark the success point of a manual exploration (exploration_complete), or when you are the background learner working through the queue.",
+ "version": 2,
+ "enabled": true,
+ "stages": [],
+ "tools": [
+  "exploration_complete",
+  "exploration_list",
+  "exploration_mark",
+  "exploration_validate",
+  "slow_steps",
+  "slow_step_mark"
+ ],
+ "pvc": {
+  "predictor": [
+   "exploration_mark"
+  ],
+  "validator": [
+   "exploration_validate"
+  ]
+ },
+ "review": [],
+ "history": [
+  {
+   "version": 1,
+   "by": "phronix",
+   "why": "moved from rabbit-agent (explore.py, capability forge) and moirai-agents (background learner) into phronix, so every project built on the engine sends its foreground work to one background learner"
+  },
+  {
+   "version": 2,
+   "ts": 1795200703.960878,
+   "by": "",
+   "proposal": "d53221fa1b16",
+   "why": "Promote L-d2463736 and L-d29eabe6 into Corner cases: these lessons about what is NOT a bypass (test/doc edits) and the two self-edit categories (tool defects vs project development) have been learned multiple times from exploration 20261120-103024-716f7be4. Stating them in the skill prevents re-learning and gives clearer guidance to the background learner."
+  }
+ ]
+}

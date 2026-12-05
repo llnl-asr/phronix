@@ -22,7 +22,7 @@ from __future__ import annotations
 import functools
 import os
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Tuple, Callable, List, Optional
 
 from .scopes import Scope
 
@@ -39,6 +39,7 @@ class Settings:
     agent: Optional[Callable[[], Optional[str]]] = None   # the merge agent's executable (Claude Code), when the project knows it
     scope: Optional[Scope] = None             # this project's scope
     upstream: List[Scope] = []                # the scopes it builds on, phronix first
+    sandbox_env: Tuple[str, ...] = ()         # extra environment variable NAMES a check sandbox keeps (paths, no secrets)
     configured = False
 
 
