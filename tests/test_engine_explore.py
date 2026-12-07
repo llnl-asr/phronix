@@ -21,8 +21,10 @@ SRC = str(Path(__file__).resolve().parents[1] / "src")
 @pytest.fixture(autouse=True)
 def store(tmp_path, monkeypatch):
     monkeypatch.setattr(_cfg.S, "env_prefix", "PHRONIX")
+    monkeypatch.setattr(_cfg.S, "state_dir", None)      # a project configured in this process must not get our runs
     for k in [k for k in os.environ if k.startswith("PHRONIX_")]:
         monkeypatch.delenv(k)
+    monkeypatch.setenv("PHRONIX_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("PHRONIX_EXPLORATIONS_DIR", str(tmp_path / "explorations"))
     monkeypatch.setenv("PHRONIX_WEBUI_SESSION", "chat1")
     X.register(tool_capability=lambda: {})

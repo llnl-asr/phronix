@@ -40,6 +40,8 @@ class Settings:
     scope: Optional[Scope] = None             # this project's scope
     upstream: List[Scope] = []                # the scopes it builds on, phronix first
     sandbox_env: Tuple[str, ...] = ()         # extra environment variable NAMES a check sandbox keeps (paths, no secrets)
+    own_paths: Tuple[Path, ...] = ()          # what the agents write in this project's checkout (default: its .agents dir)
+    line_merged: Tuple[str, ...] = ()         # more file names a rebase merges as logs (beside LESSONS.md, WORKED.md)
     configured = False
 
 
@@ -50,11 +52,15 @@ def configure(project: str, env_prefix: str, package_dir, state_dir: Optional[Ca
               module_prefix: str = "", context_tag: str = "", standing: str = "", shared_agent_tools: Optional[List[str]] = None,
               trace_rule: str = "", trace_reader: Optional[str] = None, bootstrap: str = "",
               scope: Optional[Scope] = None, upstream: Optional[List[Scope]] = None, project_root=None,
-              store: Optional[Path] = None, agent: Optional[Callable[[], Optional[str]]] = None) -> Settings:
+              store: Optional[Path] = None, agent: Optional[Callable[[], Optional[str]]] = None,
+              own_paths: Optional[List[Path]] = None, line_merged: Optional[List[str]] = None) -> Settings:
     """Set the project this process serves. ``standing`` / ``shared_agent_tools`` / ``trace_rule`` / ``trace_reader``
     replace the engine's defaults (capstore.STANDING, SHARED_AGENT_TOOLS, TV_RULE, TRACE_READER) for this project.
     ``bootstrap`` names what configures the engine for this project ("module" or "module:function"); a check sandbox
-    imports it first. ``store`` is the project's own capabilities directory (default <package_dir>/.agents/capabilities)."""
+    imports it first. ``store`` is the project's own capabilities directory (default <package_dir>/.agents/capabilities).
+    ``own_paths``: every directory or file the agents write in this project's checkout (capabilities, memory, generated
+    data descriptions); Pull latest and Push commit exactly these (default: the .agents directory). ``line_merged``: more
+    file names a rebase conflict merges as logs (every line of both sides kept, upstream's first)."""
     from . import capstore
     S.project, S.env_prefix = project, env_prefix.rstrip("_")
     S.package_dir = Path(package_dir).resolve()
@@ -67,6 +73,8 @@ def configure(project: str, env_prefix: str, package_dir, state_dir: Optional[Ca
     S.upstream = list(upstream or [])
     S.agent = agent
     S.project_root = Path(project_root).resolve() if project_root else _checkout(S.package_dir)
+    S.own_paths = tuple(Path(x).resolve() for x in own_paths or ())
+    S.line_merged = tuple(line_merged or ())
     S.configured = True
     capstore.PKG = S.package_dir
     capstore.BUNDLED = own
