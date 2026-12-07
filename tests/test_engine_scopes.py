@@ -335,6 +335,7 @@ def test_this_projects_own_checkout_pulls_pushes_and_switches_like_an_upstream(t
     me = tmp_path / "me"
     subprocess.run(["git", "clone", "-q", str(origin), str(me)], check=True, capture_output=True)
     git(me, "config", "user.email", "t@example.org"); git(me, "config", "user.name", "t")
+    git(me, "checkout", "-q", "-B", "develop")      # a clone of an empty repo is on init.defaultBranch (master on old git)
     caps = me / "src" / "mepkg" / ".agents" / "capabilities"
     bundle(caps, "me_thing")
     (me / "src" / "mepkg" / "code.py").write_text("x = 1\n")
@@ -372,3 +373,30 @@ def test_a_gitlab_merge_request_link_is_taken_from_the_push_output():
     assert u == ("https://lc.example.org/gitlab/g/me/-/merge_requests/new?merge_request%5Bsource_branch%5D=contrib%2Fme-1"
                  "&merge_request%5Btarget_branch%5D=main")
     assert upstream._printed_pr_url("remote: nothing here\n", "main") == ""
+
+
+def test_json_conflicts_merge_by_value_and_own_paths_bound_what_is_committed(tmp_path):
+    """A JSON file both sides changed merges when they changed different values (a clash is left to the agent); a
+    project's own_paths name everything its agents write (capabilities, memory, data descriptions), never code."""
+    from phronix.engine import config, upstream
+    assert upstream.merge_json3({"a": 1, "b": 1}, {"a": 2, "b": 1}, {"a": 1, "b": 3, "c": 1}) == {"a": 2, "b": 3, "c": 1}
+    assert upstream.merge_json3({"l": ["x"]}, {"l": ["x", "y"]}, {"l": []}) == {"l": ["y"]}
+    with pytest.raises(upstream._Clash):
+        upstream.merge_json3({"a": 1}, {"a": 2}, {"a": 3})
+    assert upstream._json_style('{\n  "a": 1\n}\n') == {"indent": 2, "ensure_ascii": True}
+    repo = tmp_path / "r"
+    (repo / "pkg" / ".agents" / "capabilities").mkdir(parents=True)
+    (repo / "pkg" / "memory").mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    sc = Scope("r", "pkg", repo / "pkg" / ".agents" / "capabilities")
+    old = config.S.own_paths
+    try:
+        config.S.own_paths = (repo / "pkg" / ".agents", repo / "pkg" / "memory", tmp_path / "elsewhere")
+        assert upstream.own_rels(sc, repo) == ["pkg/.agents", "pkg/memory"]       # outside the checkout: left out
+        (repo / "pkg" / "memory" / "m.md").write_text("x\n")
+        (repo / "pkg" / "code.py").write_text("x = 1\n")
+        assert [l[3:] for l in upstream.own_changes(sc, repo)] == ["pkg/memory/m.md"]
+        config.S.own_paths = ()
+        assert upstream.own_rels(sc, repo) == ["pkg/.agents"]                     # the default: the .agents dir
+    finally:
+        config.S.own_paths = old

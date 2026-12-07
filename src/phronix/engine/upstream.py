@@ -109,25 +109,49 @@ def _own_dir(scope: Scope) -> Path:
     return scope.cap_dir.parent if scope.cap_dir.parent.name == ".agents" else scope.cap_dir
 
 
+def own_rels(scope: Scope, repo: Path) -> List[str]:
+    """Everything the agents write in this project's checkout, relative to it: the project's ``own_paths`` (its
+    capabilities, memory, generated data descriptions), else its .agents directory. Paths outside the checkout are
+    left out; code is never among them."""
+    paths = list(_cfg.S.own_paths) or [_own_dir(scope)]
+    top, out = repo.resolve(), []
+    for p in paths:
+        p = Path(p)
+        p = p.parent.resolve() / p.name if p.is_symlink() else p.resolve()
+        if p == top or top in p.parents:
+            out.append(os.path.relpath(p, top))
+    return out
+
+
+def own_changes(scope: Scope, repo: Path) -> List[str]:
+    """The agents' changes not committed yet: ``git status`` lines (XY path) under :func:`own_rels`."""
+    rels = own_rels(scope, repo)
+    if not rels:
+        return []
+    return [l for l in _git(repo, "status", "--porcelain", "--untracked-files=all", "--", *rels).stdout.splitlines() if l.strip()]
+
+
 def commit_own(message: str = "") -> Dict:
-    """Commit what the agents changed in this project's own capabilities and skills (lessons, worked entries, new
-    versions), on its integration branch, as one local commit, so Pull latest and Push carry it like an upstream
-    contribution. Code changes are never committed here."""
+    """Commit what the agents changed in this project's own checkout (:func:`own_rels`: capabilities and skills,
+    lessons, worked entries, new versions, and whatever else the project names in ``own_paths``), on its integration
+    branch, as one local commit, so Pull latest and Push carry it like an upstream contribution. Code changes are never
+    committed here."""
     me = _cfg.S.scope
     repo = _repo(me) if me is not None else None
     if repo is None:
         return {}
-    rel = os.path.relpath(_own_dir(me).resolve(), repo.resolve())
-    changed = [l[3:] for l in _git(repo, "status", "--porcelain", "--", rel).stdout.splitlines() if l.strip()]
+    rels = own_rels(me, repo)
+    changed = [l[3:] for l in own_changes(me, repo)]
     if not changed:
         return {}
     on, want = _git(repo, "branch", "--show-current").stdout.strip(), integration_branch(repo, me)
     if on != want:
         return {"files": len(changed), "commit": "", "note": f"not committed: the checkout is on {on or 'a detached HEAD'}, not {want}"}
-    _git(repo, "add", "-A", "--", rel, check=True)
+    _git(repo, "add", "-A", "--", *rels, check=True)
     _git(repo, "commit", "-q", "--no-verify", "-m",
-         message or f"{_cfg.S.project}: lessons, worked entries and capability updates", "--", rel, check=True)
-    return {"files": len(changed), "commit": _git(repo, "rev-parse", "--short", "HEAD").stdout.strip()}
+         message or f"{_cfg.S.project}: lessons, worked entries and capability updates", "--", *rels, check=True)
+    return {"files": len(changed), "changed": changed[:50],
+            "commit": _git(repo, "rev-parse", "--short", "HEAD").stdout.strip()}
 
 
 # ------------------------------------------------------------------------------- writing a contribution
@@ -222,14 +246,69 @@ def _merge_meta(base: dict, ours: dict, theirs: dict) -> dict:
     return out
 
 
+class _Clash(Exception):
+    """Both sides changed the same JSON value differently: only a person or the agent can choose."""
+
+
+_MISSING = object()
+
+
+def _merge_list3(base, a, b):
+    """Lists of strings or objects with no repeats: what either side added is kept, what either side removed goes;
+    side a's order, then b's additions. Any other list changed on both sides is a clash."""
+    def keyed(xs):
+        return [json.dumps(x, sort_keys=True) for x in xs]
+    if not all(isinstance(x, (str, dict)) for x in (base or []) + a + b):
+        raise _Clash()
+    kb, ka, kk = keyed(base or []), keyed(a), keyed(b)
+    if len(set(ka)) != len(ka) or len(set(kk)) != len(kk):
+        raise _Clash()
+    sb, sa, sk = set(kb), set(ka), set(kk)
+    out = [x for x, k in zip(a, ka) if k in sk or k not in sb]
+    out += [x for x, k in zip(b, kk) if k not in sa and k not in sb]
+    return out
+
+
+def merge_json3(base, a, b):
+    """Three-way merge of JSON values: a change on one side only is taken, the same change on both is taken once,
+    objects merge key by key, lists of distinct strings/objects merge as sets (:func:`_merge_list3`). Raises
+    :class:`_Clash` where both sides changed one value differently. ``_MISSING`` marks a key absent on a side."""
+    if a == b:
+        return a
+    if a == base:
+        return b
+    if b == base:
+        return a
+    if isinstance(a, dict) and isinstance(b, dict):
+        bd = base if isinstance(base, dict) else {}
+        out = {}
+        for k in list(a) + [k for k in b if k not in a]:
+            v = merge_json3(bd.get(k, _MISSING), a.get(k, _MISSING), b.get(k, _MISSING))
+            if v is not _MISSING:
+                out[k] = v
+        return out
+    if isinstance(a, list) and isinstance(b, list):
+        return _merge_list3(base if isinstance(base, list) else [], a, b)
+    raise _Clash()
+
+
+def _json_style(text: str) -> Dict:
+    """How a JSON file is written (indent, ASCII escapes), so a merged file reads like the original."""
+    m = re.match(r"\s*[\[{]\s*\n([ \t]+)\S", text)
+    return {"indent": (len(m.group(1)) if m and m.group(1).strip(" ") == "" else "\t") if m else None,
+            "ensure_ascii": not any(ord(c) > 127 for c in text)}
+
+
 def _auto_merge(repo: Path, f: str) -> bool:
-    """Resolve the conflicted file f deterministically when its kind allows: lesson and worked logs, capability.json.
-    During a rebase stage 2 is upstream's side (what is replayed onto), stage 3 this project's commit."""
+    """Resolve the conflicted file f deterministically when its kind allows: lesson and worked logs (and the project's
+    ``line_merged`` names), capability.json, and any other JSON file whose two sides changed different values
+    (:func:`merge_json3`). During a rebase stage 2 is upstream's side (what is replayed onto), stage 3 this project's
+    commit."""
     name = Path(f).name
     ours, theirs = _stage(repo, 2, f), _stage(repo, 3, f)
     if ours is None or theirs is None:
         return False
-    if name in LINE_MERGED:
+    if name in LINE_MERGED or name in _cfg.S.line_merged:
         (repo / f).write_text(_merge_lines(ours, theirs))
     elif name == "capability.json":
         try:
@@ -237,6 +316,14 @@ def _auto_merge(repo: Path, f: str) -> bool:
         except ValueError:
             return False
         (repo / f).write_text(json.dumps(merged, indent=1) + "\n")
+    elif name.endswith(".json"):
+        try:
+            base = _stage(repo, 1, f)
+            merged = merge_json3(json.loads(base) if base else None, json.loads(ours), json.loads(theirs))
+        except (ValueError, _Clash):
+            return False
+        st = _json_style(ours)
+        (repo / f).write_text(json.dumps(merged, **st) + ("\n" if ours.endswith("\n") else ""))
     else:
         return False
     _git(repo, "add", "--", f)
@@ -612,8 +699,14 @@ def repos(fetch: bool = False) -> Dict:
         if c.get("pull_request"):
             row["pull_request"] = c["pull_request"]
         if _is_self(sc):                        # the agents' changes not yet committed (Pull latest / Push commit them)
-            rel = os.path.relpath(_own_dir(sc).resolve(), repo.resolve())
-            row["pending_changes"] = len([l for l in _git(repo, "status", "--porcelain", "--", rel).stdout.splitlines() if l.strip()])
+            pend = own_changes(sc, repo)
+            row["pending_changes"] = len(pend)
+            row["pending"] = [l[3:] for l in pend[:200]]
+            row["own_paths"] = own_rels(sc, repo)
+            other = [l[3:] for l in _git(repo, "status", "--porcelain", "--untracked-files=no").stdout.splitlines()
+                     if l.strip() and l not in pend]
+            if other:                           # code changes: Pull latest and Push need them committed or stashed
+                row["other_changes"] = other[:50]
         row["actions"] = ["pull", "push"] + (["switch"] if not row["on_integration_branch"] or c.get("can_switch") else [])
         rows.append(row)
     return {"project": _cfg.S.project, "repos": rows}
